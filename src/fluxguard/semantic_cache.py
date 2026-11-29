@@ -193,17 +193,26 @@ class SemanticCache:
 
     async def initialize(self) -> None:
         if self._pool is None and self._dsn is not None:
+            normalized_dsn = _normalize_asyncpg_dsn(self._dsn)
             try:
+                bootstrap_conn = await asyncpg.connect(
+                    dsn=normalized_dsn,
+                    timeout=3.0,
+                )
+                try:
+                    await bootstrap_conn.execute(DDL_CREATE_EXTENSION)
+                finally:
+                    await bootstrap_conn.close()
                 self._pool = await asyncpg.create_pool(
-                    dsn=_normalize_asyncpg_dsn(self._dsn),
+                    dsn=normalized_dsn,
                     min_size=1,
                     max_size=5,
-                    timeout=1.5,
+                    timeout=3.0,
                     command_timeout=5.0,
                     init=register_vector,
                 )
                 self._owns_pool = True
-            except (OSError, TimeoutError, asyncpg.PostgresError) as exc:
+            except (OSError, TimeoutError, ValueError, asyncpg.PostgresError) as exc:
                 logger.warning("semantic_cache_pg_unavailable", error=str(exc))
                 self._use_memory = True
                 return
@@ -219,7 +228,7 @@ class SemanticCache:
                 await conn.execute(DDL_CREATE_HNSW_INDEX)
                 await conn.execute(DDL_CREATE_TENANT_INDEX)
             self._use_memory = False
-        except (OSError, TimeoutError, asyncpg.PostgresError) as exc:
+        except (OSError, TimeoutError, ValueError, asyncpg.PostgresError) as exc:
             logger.warning("semantic_cache_schema_init_failed", error=str(exc))
             if self._owns_pool and self._pool is not None:
                 await self._pool.close()

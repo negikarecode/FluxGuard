@@ -262,7 +262,9 @@ async def test_streaming_proxy_reservation_and_post_stream_refund(
             bucket_key = f"{unique_prefix}:tenant-stream"
             raw_tpm = await redis_client.hget(bucket_key, "tpm_tokens")
             assert raw_tpm is not None
-            post_stream_tpm = float(raw_tpm.decode("utf-8"))
+            post_stream_tpm = float(
+                raw_tpm.decode("utf-8") if isinstance(raw_tpm, bytes) else raw_tpm
+            )
             expected_post_stream = 500 - (prompt_tokens + actual_completion_tokens)
             assert expected_post_stream <= post_stream_tpm <= expected_post_stream + 5.0
     finally:

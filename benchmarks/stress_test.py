@@ -345,7 +345,9 @@ async def run_benchmark(base_url: str | None, rpm_limit: int) -> int:
             for key in keys:
                 raw_tpm = await redis_client.hget(key, "tpm_tokens")
                 if raw_tpm is not None:
-                    balances.append(float(raw_tpm.decode("utf-8")))
+                    balances.append(
+                        float(raw_tpm.decode("utf-8") if isinstance(raw_tpm, bytes) else raw_tpm)
+                    )
             if balances:
                 min_redis_tpm_balance = min(balances)
             if keys:

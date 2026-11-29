@@ -11,6 +11,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    env:
+      UPSTREAM_BASE_URL: http://127.0.0.1:8000/mock
+      UPSTREAM_API_KEY: test-upstream-key
+      REDIS_URL: redis://127.0.0.1:6379/0
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/fluxguard
+
     services:
       redis:
         image: redis:7-alpine
@@ -51,14 +57,10 @@ jobs:
           pip install -e . ruff mypy
 
       - name: Run ruff
-        run: ruff check src tests benchmarks
+        run: ruff check .
 
       - name: Run mypy
-        run: mypy src
+        run: mypy .
 
       - name: Run pytest
-        env:
-          UPSTREAM_BASE_URL: http://127.0.0.1:8000/mock
-          REDIS_URL: redis://127.0.0.1:6379/0
-          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/fluxguard
         run: pytest -v

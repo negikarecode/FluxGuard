@@ -31,6 +31,12 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
+[tool.ruff]
+exclude = [".venv", "build", "dist"]
+
+[tool.mypy]
+exclude = ["^.venv/", "^build/", "^dist/"]
+
 [[tool.mypy.overrides]]
 module = ["asyncpg", "asyncpg.*"]
 ignore_missing_imports = true
