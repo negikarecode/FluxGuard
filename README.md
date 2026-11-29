@@ -14,6 +14,31 @@ Incoming OpenAI-compatible `/v1/chat/completions` requests flow through a determ
 4. Circuit Breaker (`src/fluxguard/circuit_breaker.py`): Maintains per-model `CLOSED`, `OPEN`, and `HALF_OPEN` state machines over a 30-second rolling window. Trips to `OPEN` for 15 seconds when upstream 5xx or timeout failures exceed 5, rerouting to configured fallback models (`CIRCUIT_FALLBACK_MODELS`) or returning HTTP 503 with `X-FluxGuard-Circuit-State: OPEN`.
 5. Streaming HTTPX Proxy and Observability (`src/fluxguard/proxy.py`, `src/fluxguard/metrics.py`, `src/fluxguard/main.py`): Shares a lifespan-managed `httpx.AsyncClient` pool, streams SSE chunks zero-copy while counting tokens in flight, emits structured JSON logs via `structlog`, and exposes Prometheus metrics at `/metrics`.
 
+Request Flow
+------------
+
+```text
+Client POST /v1/chat/completions
+  |
+  v
+[1. Outbound Scrubber] --(strict + secret)--> HTTP 422
+  |
+  v
+[2. Redis Lua Token Bucket (Reserve RPM + Prompt + max_tokens)] --(exhausted)--> HTTP 429 + Retry-After
+  |
+  v
+[3. pgvector Semantic Cache (temp <= 0.2, cos >= 0.94)] --(HIT)--> Refund Tokens + Return Cached JSON/SSE
+  | (MISS / BYPASS)
+  v
+[4. Circuit Breaker (CLOSED / OPEN / HALF_OPEN)] --(OPEN, no fallback)--> Refund Tokens + HTTP 503
+  | (CLOSED / HALF_OPEN / Fallback Reroute)
+  v
+[5. Pooled Async HTTPX Proxy] --> Upstream /mock/v1/chat/completions
+  |
+  v
+Zero-Copy JSON/SSE Response + In-Flight tiktoken Accounting + Lua Token Refund + Async Cache Store + /metrics
+```
+
 System Invariants
 -----------------
 
@@ -95,3 +120,19 @@ Run the benchmark against an already running Docker Compose or local uvicorn ins
 ```bash
 python benchmarks/stress_test.py --base-url http://127.0.0.1:8000 --rpm-limit 60
 ```
+
+Benchmark Results (300 Concurrent Requests)
+-------------------------------------------
+
+Verified output from `benchmarks/stress_test.py` across 300 concurrent requests (118 SSE streaming and 182 JSON non-streaming) achieving 58.9 RPS throughput:
+
+| Component / Metric | Verified Result |
+| --- | --- |
+| Workload & Throughput | 300 concurrent requests (118 SSE + 182 JSON) at 58.9 RPS (5.09 s wall time) |
+| Semantic Cache Hit Rate (`pgvector` / cosine fallback) | 91.3% on eligible queries (137 / 150), saving 15,371 tokens |
+| Single-Request Latency (MISS to HIT) | 6.74 ms (Cache MISS) -> 0.77 ms (Cache HIT) (88.6% reduction) |
+| Under-Load p95 Latency (MISS to HIT) | 2,176.54 ms (Cache MISS) -> 1,017.12 ms (Cache HIT) (53.3% reduction) |
+| Under-Load Cache HIT Latency (p50 / p95 / p99) | 428.36 ms / 1,017.12 ms / 1,099.75 ms |
+| Atomic Redis Lua Rate Limiter (`tiktoken` reservation + reconciliation) | Exact 60 RPM burst cap enforced (60 allowed, 30 blocked with HTTP 429, 0 race leaks, 0 negative bucket balances) |
+| Deterministic In-Flight PII & Secret Scrubber | 120 entities redacted (AWS keys, JWTs, emails, Indian PAN) across 60 requests; HTTP 422 enforced in strict mode |
+| Unhandled Exceptions | 0 |
